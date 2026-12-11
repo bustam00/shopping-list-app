@@ -269,14 +269,22 @@
       render();
     }
 
+    let submitting = false; // 저장 응답 전에 Enter를 또 눌러 중복 저장되는 것을 막음
+
     form.addEventListener("submit", async (e) => {
       e.preventDefault();
+      if (submitting) return;
       const text = input.value.trim();
       if (!text) {
         input.value = "";
         return;
       }
-      if (await addItem(text)) input.value = ""; // 실패하면 입력한 글자를 남겨 둠
+      submitting = true;
+      try {
+        if (await addItem(text)) input.value = ""; // 실패하면 입력한 글자를 남겨 둠
+      } finally {
+        submitting = false;
+      }
       input.focus();
     });
 

@@ -123,8 +123,15 @@
     </div>
   </main>
 
+  <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
   <script>
-    const STORAGE_KEY = "shopping-list-items";
+    // 공개(publishable) 키: 브라우저에 노출돼도 되는 키이며, 접근 권한은 RLS 정책으로 제어됨
+    const SUPABASE_URL = "https://ipildmnrqvhoqtuxeeos.supabase.co";
+    const SUPABASE_KEY = "sb_publishable_b3Eed4L5mAUnWj05TQo_pg_ThMLIWKy";
+    const TABLE = "shopping_items";
+    const LEGACY_STORAGE_KEY = "shopping-list-items"; // 예전 localStorage 키 (1회 이전용)
+
+    const db = supabase.createClient(SUPABASE_URL, SUPABASE_KEY);
 
     const form = document.getElementById("add-form");
     const input = document.getElementById("item-input");
@@ -133,32 +140,52 @@
     const summary = document.getElementById("summary");
     const clearDone = document.getElementById("clear-done");
 
-    let items = load();
+    let items = [];
+    let loading = true;
+    let errorMessage = "";
 
-    function load() {
+    function showError(action, err) {
+      console.error(action, err);
+      errorMessage = `${action}에 실패했습니다. 잠시 후 다시 시도해 주세요.`;
+      render();
+    }
+
+    async function load() {
+      const { data, error } = await db
+        .from(TABLE)
+        .select("id, text, done")
+        .order("created_at", { ascending: true });
+      loading = false;
+      if (error) return showError("목록 불러오기", error);
+      errorMessage = "";
+      items = data;
+      render();
+    }
+
+    // 예전 버전에서 localStorage에 저장해 둔 항목을 DB로 한 번만 옮김
+    async function migrateLocalStorage() {
+      let legacy;
       try {
-        const data = JSON.parse(localStorage.getItem(STORAGE_KEY));
-        if (!Array.isArray(data)) return [];
-        // 저장된 값이 깨져 있어도 화면이 멈추지 않도록 올바른 항목만 남김
-        return data.filter(
-          (i) => i && typeof i.id === "string" && typeof i.text === "string"
-        ).map((i) => ({ id: i.id, text: i.text, done: Boolean(i.done) }));
+        legacy = JSON.parse(localStorage.getItem(LEGACY_STORAGE_KEY));
       } catch {
-        return [];
+        legacy = null;
       }
-    }
-
-    function save() {
-      try {
-        localStorage.setItem(STORAGE_KEY, JSON.stringify(items));
-      } catch (err) {
-        // 저장 공간 부족·저장 차단 시에도 화면 갱신은 계속되도록 함
-        console.warn("목록을 저장하지 못했습니다:", err);
+      if (!Array.isArray(legacy)) {
+        localStorage.removeItem(LEGACY_STORAGE_KEY);
+        return;
       }
-    }
-
-    function makeId() {
-      return Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
+      const rows = legacy
+        .filter((i) => i && typeof i.text === "string" && i.text.trim())
+        .map((i) => ({ text: i.text.trim().slice(0, 100), done: Boolean(i.done) }));
+      if (rows.length) {
+        const { error } = await db.from(TABLE).insert(rows);
+        if (error) {
+          // 실패하면 로컬 데이터를 지우지 않고 다음 방문 때 다시 시도
+          console.warn("로컬 데이터를 DB로 옮기지 못했습니다:", error);
+          return;
+        }
+      }
+      localStorage.removeItem(LEGACY_STORAGE_KEY);
     }
 
     function render() {
@@ -190,52 +217,81 @@
       }
 
       const doneCount = items.filter((i) => i.done).length;
-      empty.hidden = items.length > 0;
+      empty.hidden = loading || items.length > 0;
       clearDone.hidden = doneCount === 0;
-      summary.textContent = items.length
-        ? `전체 ${items.length}개 · 완료 ${doneCount}개 · 남음 ${items.length - doneCount}개`
-        : "사야 할 물건을 추가해 보세요.";
+      if (errorMessage) {
+        summary.textContent = errorMessage;
+      } else if (loading) {
+        summary.textContent = "불러오는 중…";
+      } else {
+        summary.textContent = items.length
+          ? `전체 ${items.length}개 · 완료 ${doneCount}개 · 남음 ${items.length - doneCount}개`
+          : "사야 할 물건을 추가해 보세요.";
+      }
     }
 
-    function addItem(text) {
-      items.push({ id: makeId(), text, done: false });
-      save();
+    async function addItem(text) {
+      const { data, error } = await db
+        .from(TABLE)
+        .insert({ text })
+        .select("id, text, done")
+        .single();
+      if (error) {
+        showError("항목 추가", error);
+        return false;
+      }
+      errorMessage = "";
+      items.push(data);
       render();
+      return true;
     }
 
-    function toggleItem(id) {
+    async function toggleItem(id) {
       const item = items.find((i) => i.id === id);
       if (!item) return;
-      item.done = !item.done;
-      save();
+      const done = !item.done;
+      item.done = done; // 화면은 먼저 바꾸고, 실패하면 되돌림
+      render();
+      const { error } = await db.from(TABLE).update({ done }).eq("id", id);
+      if (error) {
+        item.done = !done;
+        return showError("상태 변경", error);
+      }
+      errorMessage = "";
       render();
     }
 
-    function deleteItem(id) {
+    async function deleteItem(id) {
+      const { error } = await db.from(TABLE).delete().eq("id", id);
+      if (error) return showError("항목 삭제", error);
+      errorMessage = "";
       items = items.filter((i) => i.id !== id);
-      save();
       render();
     }
 
-    form.addEventListener("submit", (e) => {
+    form.addEventListener("submit", async (e) => {
       e.preventDefault();
       const text = input.value.trim();
       if (!text) {
         input.value = "";
         return;
       }
-      addItem(text);
-      input.value = "";
+      if (await addItem(text)) input.value = ""; // 실패하면 입력한 글자를 남겨 둠
       input.focus();
     });
 
-    clearDone.addEventListener("click", () => {
-      items = items.filter((i) => !i.done);
-      save();
+    clearDone.addEventListener("click", async () => {
+      const ids = items.filter((i) => i.done).map((i) => i.id);
+      if (!ids.length) return;
+      const { error } = await db.from(TABLE).delete().in("id", ids);
+      if (error) return showError("완료 항목 삭제", error);
+      errorMessage = "";
+      items = items.filter((i) => !ids.includes(i.id));
       render();
     });
 
     render();
+    migrateLocalStorage().finally(load);
   </script>
 </body>
 </html>

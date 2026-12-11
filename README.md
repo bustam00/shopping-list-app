@@ -1,6 +1,6 @@
 # 🛒 쇼핑 리스트 앱
 
-HTML, CSS, JavaScript만으로 만든 간단한 쇼핑 리스트 앱입니다.
+HTML, CSS, JavaScript만으로 만든 간단한 쇼핑 리스트 앱입니다. 데이터는 [Supabase](https://supabase.com) 데이터베이스에 저장됩니다.
 
 ## 기능
 
@@ -8,8 +8,22 @@ HTML, CSS, JavaScript만으로 만든 간단한 쇼핑 리스트 앱입니다.
 - 체크박스로 구매 완료 표시
 - 항목 개별 삭제 및 완료 항목 일괄 삭제
 - 전체 / 완료 / 남은 개수 요약 표시
-- 브라우저 `localStorage`에 자동 저장 (새로고침해도 유지)
+- Supabase `shopping_items` 테이블에 저장 (어느 기기에서 열어도 같은 목록)
+- 예전 버전에서 브라우저 `localStorage`에 저장해 둔 항목은 처음 열 때 자동으로 DB로 옮겨짐
+
+## 데이터베이스
+
+`shopping_items` 테이블
+
+| 컬럼 | 타입 | 설명 |
+| --- | --- | --- |
+| `id` | `uuid` | 기본 키 (자동 생성) |
+| `text` | `text` | 항목 이름 (공백 제외 1~100자) |
+| `done` | `boolean` | 구매 완료 여부 (기본값 `false`) |
+| `created_at` | `timestamptz` | 생성 시각 (목록 정렬 기준) |
+
+RLS가 켜져 있으며, 로그인 없이 쓰는 앱이라 공개(publishable) 키로 조회·추가·수정·삭제가 허용됩니다.
 
 ## 사용 방법
 
-별도 설치 없이 `index.html` 파일을 브라우저로 열면 바로 사용할 수 있습니다.
+별도 설치 없이 `index.html` 파일을 브라우저로 열면 바로 사용할 수 있습니다. (인터넷 연결 필요)
